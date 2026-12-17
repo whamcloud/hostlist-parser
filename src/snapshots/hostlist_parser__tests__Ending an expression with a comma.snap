@@ -11,6 +11,11 @@ Err(
                     "no host found",
                 ),
             ),
+            Unexpected(
+                Static(
+                    "end of input",
+                ),
+            ),
         ],
     },
 )
