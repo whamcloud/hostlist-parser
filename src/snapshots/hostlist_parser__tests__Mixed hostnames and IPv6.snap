@@ -1,0 +1,12 @@
+---
+source: src/lib.rs
+expression: "parse(\"oss[1-2], 2001:db8::[a-b]\")"
+---
+Ok(
+    [
+        "oss1",
+        "oss2",
+        "2001:db8::a",
+        "2001:db8::b",
+    ],
+)

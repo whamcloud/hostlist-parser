@@ -7,8 +7,9 @@ mod structures;
 use crate::structures::{Cardinality, Part, RangeOutput, flatten_ranges};
 use combine::{
     Parser, attempt, between, choice, eof,
+    error::Commit,
     error::{ParseError, StreamError},
-    many1, not_followed_by, optional,
+    many1, not_followed_by, optional, parser,
     parser::{
         EasyParser,
         char::{alpha_num, digit, spaces},
@@ -17,10 +18,11 @@ use combine::{
         token::satisfy,
     },
     sep_by1,
-    stream::{Stream, StreamErrorFor},
+    stream::{ResetStream, Stream, StreamErrorFor},
     token,
 };
 use itertools::Itertools as _;
+use std::net::Ipv6Addr;
 
 const CARDINALITY_THRESHOLD: u64 = 100_000;
 
@@ -77,7 +79,34 @@ where
     I: Stream<Token = char>,
     I::Error: ParseError<I::Token, I::Range, I::Position>,
 {
-    many1(alpha_num().or(dash()).or(token(':')))
+    many1(satisfy(|c: char| c.is_ascii_hexdigit() || c == ':'))
+}
+
+/// Counts the colons ahead in the current hostlist, without consuming input.
+/// Colons inside brackets don't count, and the scan stops at a top-level comma.
+/// Every IPv6 address has at least two colons, while a plain hostname has none.
+fn colons_ahead<I>(input: &mut I) -> Result<usize, I::Error>
+where
+    I: Stream<Token = char>,
+    I::Error: ParseError<I::Token, I::Range, I::Position>,
+{
+    let checkpoint = input.checkpoint();
+    let mut colons = 0;
+    let mut in_bracket = false;
+
+    while let Ok(c) = input.uncons() {
+        match c {
+            '[' => in_bracket = true,
+            ']' => in_bracket = false,
+            ',' if !in_bracket => break,
+            ':' if !in_bracket => colons += 1,
+            _ => {}
+        }
+    }
+
+    input.reset(checkpoint)?;
+
+    Ok(colons)
 }
 
 fn digits<I>() -> impl Parser<I, Output = String>
@@ -320,11 +349,44 @@ where
     )
     .and_then(|xs: Vec<_>| {
         if xs.is_empty() {
-            Err(StreamErrorFor::<I>::unexpected_static_message(
+            return Err(StreamErrorFor::<I>::unexpected_static_message(
                 "no host found",
-            ))
+            ));
+        }
+
+        // Check the address shape with every range replaced by a single digit
+        let shape: String = xs
+            .iter()
+            .map(|x| match x {
+                Part::String(s) => s.as_str(),
+                Part::Range(_) => "0",
+            })
+            .collect();
+
+        if shape.parse::<Ipv6Addr>().is_err() {
+            return Err(StreamErrorFor::<I>::unexpected_static_message(
+                "invalid IPv6 address",
+            ));
+        }
+
+        Ok(xs)
+    })
+}
+
+fn hostlist<I>() -> impl Parser<I, Output = Vec<Part>>
+where
+    I: Stream<Token = char>,
+    I::Error: ParseError<I::Token, I::Range, I::Position>,
+{
+    // Picked up front rather than by falling back from one to the other, so
+    // a plain hostname is never read as hex and errors don't mix both syntaxes.
+    parser(|input: &mut I| {
+        let colons = colons_ahead(input).map_err(|e| Commit::Peek(e.into()))?;
+
+        if colons >= 2 {
+            hostlist6().parse_stream(input).into_result()
         } else {
-            Ok(xs)
+            hostlist4().parse_stream(input).into_result()
         }
     })
 }
@@ -334,11 +396,7 @@ where
     I: Stream<Token = char>,
     I::Error: ParseError<I::Token, I::Range, I::Position>,
 {
-    sep_by1(
-        choice([hostlist4().left(), hostlist6().right()]),
-        optional_spaces().with(comma()),
-    )
-    .and_then(|xs: Vec<Vec<Part>>| {
+    sep_by1(hostlist(), optional_spaces().with(comma())).and_then(|xs: Vec<Vec<Part>>| {
         // Total over every hostlist, checked before anything is expanded
         let total = xs
             .iter()
@@ -666,6 +724,34 @@ mod tests {
         );
 
         assert_debug_snapshot!("IPv4 with v6 range", parse("192.168.0.[0-f]").unwrap_err());
+        assert_debug_snapshot!("IPv6 link-local compressed", parse("fe80::1"));
+        assert_debug_snapshot!(
+            "Mixed hostnames and IPv6",
+            parse("oss[1-2], 2001:db8::[a-b]")
+        );
+    }
+
+    #[test]
+    fn test_parse_picks_parser_up_front() {
+        // A single colon is not IPv6, so decimal ranges must not be read as hex
+        assert!(parse("node[8-12]:22").is_err());
+        assert!(parse("x[08-10]:y").is_err());
+
+        // Not IPv6 addresses
+        for input in [
+            ":::",
+            "-:-",
+            "foo:bar",
+            "foo:bar:baz",
+            "1::2::3",
+            "2001:db8::[0-f]::1",
+        ] {
+            assert!(parse(input).is_err(), "{input}");
+        }
+
+        // Errors for plain hostnames must not mention IPv6 syntax
+        let err = parse("hostname]00[asdf").unwrap_err().to_string();
+        assert!(!err.contains("':'"), "{err}");
     }
 
     #[test]
