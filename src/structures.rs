@@ -85,15 +85,19 @@ mod tests {
 
     #[test]
     fn test_range_output_range_iter() {
-        assert_debug_snapshot!(RangeOutput::Range(3, false, 1, 10)
-            .iter()
-            .collect::<Vec<_>>());
+        assert_debug_snapshot!(
+            RangeOutput::Range(3, false, 1, 10)
+                .iter()
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
     fn test_range_output_disjoint_iter() {
-        assert_debug_snapshot!(RangeOutput::Disjoint(vec![(0, 1), (1, 10)])
-            .iter()
-            .collect::<Vec<_>>());
+        assert_debug_snapshot!(
+            RangeOutput::Disjoint(vec![(0, 1), (1, 10)])
+                .iter()
+                .collect::<Vec<_>>()
+        );
     }
 }

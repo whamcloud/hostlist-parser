@@ -1,12 +1,12 @@
 [package]
 authors = ["EMF Team <emf@whamcloud.com>"]
 description = "Parses hostlist expressions into a Vec of Strings"
-edition = "2021"
+edition = "2024"
 keywords = ["hostlist", "pdsh", "hpc", "cluster"]
 license = "MIT"
 name = "hostlist-parser"
 repository = "https://github.com/whamcloud/hostlist-parser"
-version = "0.1.6"
+version = "0.2.0"
 
 [dependencies]
 combine = "4.6"
