@@ -10,7 +10,7 @@ version = "0.2.0"
 
 [dependencies]
 combine = "4.6"
-itertools = "0.12"
+itertools = "0.16"
 
 [dev-dependencies]
 insta = "1"
