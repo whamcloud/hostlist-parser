@@ -2,7 +2,7 @@
 // Use of this source code is governed by a MIT-style
 // license that can be found in the LICENSE file.
 
-pub trait Cardinality {
+pub(crate) trait Cardinality {
     fn cardinality(&self) -> u64;
 }
 
@@ -19,12 +19,13 @@ pub(crate) enum RangeOutput {
 impl Cardinality for RangeOutput {
     fn cardinality(&self) -> u64 {
         match self {
-            RangeOutput::Range(_, _, start, end) | RangeOutput::HexRange(_, _, start, end) => {
-                end - start
+            RangeOutput::Range(_, _, a, b)
+            | RangeOutput::RangeReversed(_, _, a, b)
+            | RangeOutput::HexRange(_, _, a, b)
+            | RangeOutput::HexRangeReversed(_, _, a, b) => a.abs_diff(*b).saturating_add(1),
+            RangeOutput::Disjoint(items) | RangeOutput::HexDisjoint(items) => {
+                u64::try_from(items.len()).unwrap_or(u64::MAX)
             }
-            RangeOutput::RangeReversed(_, _, start, end)
-            | RangeOutput::HexRangeReversed(_, _, start, end) => start - end,
-            RangeOutput::Disjoint(items) | RangeOutput::HexDisjoint(items) => items.len() as u64,
         }
     }
 }
@@ -101,21 +102,13 @@ pub(crate) fn format_num_prefix(num: u64, prefix: usize, same_prefix_len: bool) 
 }
 
 pub(crate) fn format_hex_prefix(num: u64, prefix: usize, same_prefix_len: bool) -> String {
-    let s = format!("{:x}", num);
     let width = if same_prefix_len {
-        prefix + s.len()
+        prefix + format!("{num:x}").len()
     } else {
         prefix + 1
     };
 
-    if width <= s.len() {
-        s
-    } else {
-        let mut out = String::with_capacity(width);
-        out.extend(std::iter::repeat_n('0', width - s.len()));
-        out.push_str(&s);
-        out
-    }
+    format!("{num:0>width$x}")
 }
 
 #[derive(Debug, Clone)]
@@ -128,16 +121,18 @@ impl Cardinality for Part {
     fn cardinality(&self) -> u64 {
         match self {
             Part::String(_) => 1,
-            Part::Range(range_outputs) => {
-                range_outputs.iter().map(Cardinality::cardinality).product()
-            }
+            // Items in one bracket are alternatives: `[1-3,5]` is 4 values
+            Part::Range(range_outputs) => range_outputs
+                .iter()
+                .fold(0, |acc, x| acc.saturating_add(x.cardinality())),
         }
     }
 }
 
 impl Cardinality for Vec<Part> {
     fn cardinality(&self) -> u64 {
-        self.iter().map(Cardinality::cardinality).product()
+        self.iter()
+            .fold(1, |acc, x| acc.saturating_mul(x.cardinality()))
     }
 }
 

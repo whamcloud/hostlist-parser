@@ -4,8 +4,6 @@
 
 mod structures;
 
-const CARDINALITY_THRESHOLD: u64 = 100_000;
-
 use crate::structures::{Cardinality, Part, RangeOutput, flatten_ranges};
 use combine::{
     Parser, attempt, between, choice, eof,
@@ -23,6 +21,8 @@ use combine::{
     token,
 };
 use itertools::Itertools as _;
+
+const CARDINALITY_THRESHOLD: u64 = 100_000;
 
 fn comma<I>() -> impl Parser<I, Output = char>
 where
@@ -183,9 +183,6 @@ where
         optional_spaces().with(leading_hex()),
     ))
     .and_then(|((start_zeros, start), _, (end_zeros, end))| {
-        let mut xs = [start, end];
-        xs.sort_unstable();
-
         let same_prefix_len = start_zeros == end_zeros;
 
         let (range, start_zeros, end_zeros) = if start > end {
@@ -326,10 +323,6 @@ where
             Err(StreamErrorFor::<I>::unexpected_static_message(
                 "no host found",
             ))
-        } else if xs.cardinality() > CARDINALITY_THRESHOLD {
-            Err(StreamErrorFor::<I>::unexpected_static_message(
-                "cardinality overflow",
-            ))
         } else {
             Ok(xs)
         }
@@ -345,6 +338,20 @@ where
         choice([hostlist4().left(), hostlist6().right()]),
         optional_spaces().with(comma()),
     )
+    .and_then(|xs: Vec<Vec<Part>>| {
+        // Total over every hostlist, checked before anything is expanded
+        let total = xs
+            .iter()
+            .fold(0u64, |acc, x| acc.saturating_add(x.cardinality()));
+
+        if total > CARDINALITY_THRESHOLD {
+            Err(StreamErrorFor::<I>::unexpected_static_message(
+                "cardinality overflow",
+            ))
+        } else {
+            Ok(xs)
+        }
+    })
 }
 
 pub fn parse(input: &str) -> Result<Vec<String>, combine::stream::easy::Errors<char, &str, usize>> {
@@ -663,10 +670,29 @@ mod tests {
 
     #[test]
     fn test_parse_capacity() {
-        assert_debug_snapshot!("IPv6 expansion valid", parse("2001:db8::[0000-ffff]"));
-        assert_debug_snapshot!(
-            "IPv6 expansion overflow",
-            parse("2001:db8::[0-f]:[0000-ffff]").unwrap_err()
-        );
+        assert_eq!(parse("2001:db8::[0000-ffff]").unwrap().len(), 65_536);
+        assert_eq!(parse("x[1-100000]").unwrap().len(), 100_000);
+        assert_eq!(parse("x[0-99998,99999]").unwrap().len(), 100_000);
+
+        for input in [
+            // IPv6
+            "2001:db8::[0-f]:[0000-ffff]",
+            // IPv4
+            "10.[0-1].[0-255].[0-255]",
+            // Off by one at the limit
+            "x[1-100001]",
+            // A single element range must not zero the product
+            "x[0-4294967295][5-5]",
+            // Items in one bracket add up
+            "x[0-99999,100000]",
+            // The limit covers all hostlists together
+            "a[0-59999],b[0-59999]",
+            // Overflow saturates instead of wrapping
+            "x[0-18446744073709551615][0-18446744073709551615]",
+        ] {
+            let err = parse(input).unwrap_err().to_string();
+
+            assert!(err.contains("cardinality overflow"), "{input}: {err}");
+        }
     }
 }
