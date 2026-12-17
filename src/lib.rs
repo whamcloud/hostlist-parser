@@ -4,20 +4,20 @@
 
 mod structures;
 
-use crate::structures::{flatten_ranges, Part, RangeOutput};
+use crate::structures::{Part, RangeOutput, flatten_ranges};
 use combine::{
-    attempt, between, choice, eof,
+    Parser, attempt, between, choice, eof,
     error::{ParseError, StreamError},
     many1, not_followed_by, optional,
     parser::{
+        EasyParser,
         char::{alpha_num, digit, spaces},
         combinator::ignore,
         repeat::repeat_until,
-        EasyParser,
     },
     sep_by1,
     stream::{Stream, StreamErrorFor},
-    token, Parser,
+    token,
 };
 use itertools::Itertools as _;
 
@@ -379,7 +379,12 @@ mod tests {
             )
         );
 
-        assert_debug_snapshot!("Multiple ranges per hostname in which the difference is 1", parse("hostname[1,2-3].iml[2,3].com,hostname[3,4,5].iml[2,3].com,hostname[5-6,7].iml[2,3].com"));
+        assert_debug_snapshot!(
+            "Multiple ranges per hostname in which the difference is 1",
+            parse(
+                "hostname[1,2-3].iml[2,3].com,hostname[3,4,5].iml[2,3].com,hostname[5-6,7].iml[2,3].com"
+            )
+        );
 
         assert_debug_snapshot!(
             "Multiple ranges per hostname in which the difference is 1 two formats",
